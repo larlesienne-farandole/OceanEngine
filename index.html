@@ -2049,10 +2049,9 @@ function drawKeyAt(c, x0, y0) {
     head('COUNTRIES');
     C.forEach((ct, i) => {
       const fy = y - lh * 0.82;
-      c.fillStyle = ct.color; c.fillRect(x, fy, 5, 12.5); c.strokeStyle = '#96acb8'; c.lineWidth = 0.4; c.strokeRect(x, fy, 5, 12.5);
-      drawFlag(c, ct.flag, x + 8, fy + 0.25, 18, 12);
-      c.fillStyle = INK; c.font = fontStr(false, 700, 8.2); c.fillText(ct.name.toUpperCase(), x + 31, y);
-      c.font = fontStr(false, 400, 7.4); c.fillStyle = '#4a5155'; c.fillText(caps.has(i + 1) ? 'Capital: ' + caps.get(i + 1) : 'No capital placed', x + 31, y + lh * 0.95);
+      drawFlag(c, ct.flag, x, fy + 0.25, 18, 12);
+      c.fillStyle = INK; c.font = fontStr(false, 700, 8.2); c.fillText(ct.name.toUpperCase(), x + 23, y);
+      c.font = fontStr(false, 400, 7.4); c.fillStyle = '#4a5155'; c.fillText(caps.has(i + 1) ? 'Capital: ' + caps.get(i + 1) : 'No capital placed', x + 23, y + lh * 0.95);
       y += lh * 2.15;
     });
   }

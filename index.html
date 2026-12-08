@@ -182,6 +182,7 @@ textarea.txt { resize: vertical; min-height: 54px; font: 15px/1.3 var(--f-map); 
   .gen { min-width: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .gen .fill, .toast { transition: none; } }
+input[type=radio],input[type=checkbox]{accent-color:var(--accent)}
 </style>
 
 <div class="app" id="app">
@@ -758,16 +759,36 @@ function renderRaster(st, T, W, H) {
   const az = Math.PI * 315 / 180, alt = Math.PI * 42 / 180, sa = Math.sin(alt), ca = Math.cos(alt);
   const f = 450 * k;
   const flat = P.style === 'flat';
+  // countries: ids painted at paint resolution, sampled with a fine fractal jitter so borders are crisp but ragged
+  let cty = null, ccol = null;
+  const CL = P.countries || [];
+  if (flat && L.country && CL.length) {
+    cty = new Int16Array(n); ccol = CL.map((c) => { const h = (c.color || '#f9f2e4').replace('#', ''); return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]; });
+    const jag = P.borderJag == null ? 0.7 : P.borderJag, cpx = W / pw;
+    const f1 = 1 / (cpx * 5), f2 = 1 / (cpx * 1.6), a1 = jag * 2.4, a2 = jag * 0.9;   // in paint cells
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x; if (!land[i]) continue;
+      const jx = a1 * fbm(x * f1, y * f1, seed + 301, 3) + a2 * fbm(x * f2, y * f2, seed + 303, 2);
+      const jy = a1 * fbm(x * f1 + 9.1, y * f1, seed + 302, 3) + a2 * fbm(x * f2 + 4.4, y * f2, seed + 304, 2);
+      const gx = Math.min(pw - 1, Math.max(0, Math.floor((x + 0.5) / cpx + jx))), gy = Math.min(ph - 1, Math.max(0, Math.floor((y + 0.5) / cpx + jy)));
+      const id = Math.round(L.country[gy * pw + gx] * 255);
+      cty[i] = id > 0 && id <= CL.length ? id : 0;
+    }
+  }
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const i = y * W + x; let r, g, b;
     if (flat) {
       // political reference-map style: flat cream land, flat pale-blue sea, a fine grey-blue coastline
       const icy = land[i] ? iceM[i] : seaIce[i];
       if (land[i] || seaIce[i]) {
-        if (icy) { r = 244; g = 247; b = 250; } else if (fo[i]) { r = 236; g = 224; b = 204; } else { r = 249; g = 242; b = 228; }
+        if (icy) { r = 244; g = 247; b = 250; } else if (cty && cty[i]) { const c = ccol[cty[i] - 1]; r = c[0]; g = c[1]; b = c[2]; } else if (cty) { r = 234; g = 233; b = 226; } else if (fo[i]) { r = 236; g = 224; b = 204; } else { r = 249; g = 242; b = 228; }
         const open = (j) => !land[j] && !seaIce[j];
         if (land[i] && !icy && ((x > 0 && open(i - 1)) || (x < W - 1 && open(i + 1)) || (y > 0 && open(i - W)) || (y < H - 1 && open(i + W)))) { r = 150; g = 172; b = 184; }
         if (border[i]) { r = 176; g = 120; b = 110; }
+        if (cty && land[i] && x > 0 && x < W - 1 && y > 0 && y < H - 1) {
+          const c0 = cty[i], d = (j) => land[j] && cty[j] !== c0;
+          if (d(i - 1) || d(i + 1) || d(i - W) || d(i + W)) { r = 168; g = 100; b = 88; }
+        }
       } else {
         r = 198; g = 234; b = 249;
         if (dsea[i] < 1.01) { r = 168; g = 204; b = 222; }
@@ -858,7 +879,7 @@ function polyDist(px, py, pts) {
 function emptyLayers(pw, ph) {
   const n = pw * ph;
   return { land: new Float32Array(n), mtn: new Float32Array(n), plat: new Float32Array(n), dry: new Float32Array(n), foreign: new Float32Array(n), dots: new Float32Array(n), marsh: new Float32Array(n), clear: new Float32Array(n),
-    lvl: new Float32Array(n), lvlw: new Float32Array(n), ice: new Float32Array(n), forest: new Float32Array(n), calm: new Float32Array(n), drift: new Float32Array(n).fill(0.2 / 1.5) };
+    lvl: new Float32Array(n), lvlw: new Float32Array(n), country: new Float32Array(n), ice: new Float32Array(n), forest: new Float32Array(n), calm: new Float32Array(n), drift: new Float32Array(n).fill(0.2 / 1.5) };
 }
 const SAMPLE_RANGES = [
   [[[0.05, 0.10], [0.12, 0.35], [0.15, 0.55]], 0.05, 1.0],
@@ -1327,7 +1348,7 @@ function makeInlineWorker(kind) {
 // ===================================================================== state
 const S = {
   name: APP_NAME, seed: 7,
-  p: { style: 'flat', coast: 1, hills: 0.6, mtnH: 1, plat: 1, shade: 1, rivers: 1, quality: 'standard', grid: true, gridStep: 155, autoRoads: false, borderSnap: 0, borderRough: 0, drown: 0, coastDetail: 1, coastDrift: 0.2,
+  p: { style: 'flat', countries: [], borderJag: 0.7, key: { show: true, corner: 'tr' }, coast: 1, hills: 0.6, mtnH: 1, plat: 1, shade: 1, rivers: 1, quality: 'standard', grid: true, gridStep: 155, autoRoads: false, borderSnap: 0, borderRough: 0, drown: 0, coastDetail: 1, coastDrift: 0.2,
        pure: false, show: { labels: true, names: true, symbols: true, roads: true, borders: true, rivers: false, texture: false, regionlines: true } },
   layers: E.emptyLayers(PW, PH),
   places: [], labels: [], roads: [],
@@ -1365,6 +1386,7 @@ const PLACE_TYPES = {
   ruin:    { name: 'Ruins', size: 9 },
   shrine:  { name: 'Shrine', size: 9 },
   peak:    { name: 'Peak', size: 8.5 },
+  poi:     { name: 'Numbered place', size: 9 },
 };
 const ROAD_KINDS = { road: 'Road', trail: 'Trail', sea: 'Sea route', border: 'Region border' };
 
@@ -1482,7 +1504,7 @@ function sketchAll() { sketchRegion(0, 0, PW - 1, PH - 1); redraw(); }
 let erodeWorker = null, rasterWorker = null, rasterJob = 0, rasterBusy = false, rasterPending = false;
 const gen = { running: false, p: 0, t0: 0 };
 function terrainForRaster() { return { sw: T.sw, sh: T.sh, zN: T.zN, landF: T.landF, acc: T.acc, thrScale: T.thrScale }; }
-function rasterState() { return { erase: eraseAny ? { w: EW, h: EH, data: ERASE } : null, pw: PW, ph: PH, mw: MW, seed: S.seed, p: S.p, layers: { plat: S.layers.plat, lvl: S.layers.lvl, lvlw: S.layers.lvlw, dry: S.layers.dry, ice: S.layers.ice, forest: S.layers.forest, foreign: foreignForRender() } }; }
+function rasterState() { return { erase: eraseAny ? { w: EW, h: EH, data: ERASE } : null, pw: PW, ph: PH, mw: MW, seed: S.seed, p: S.p, layers: { plat: S.layers.plat, lvl: S.layers.lvl, lvlw: S.layers.lvlw, dry: S.layers.dry, ice: S.layers.ice, forest: S.layers.forest, foreign: foreignForRender(), country: vis('borders') ? S.layers.country : (noForeign && noForeign.length === PW * PH ? noForeign : (noForeign = new Float32Array(PW * PH))) } }; }
 
 function generate() {
   if (erodeWorker) erodeWorker.terminate();
@@ -1913,6 +1935,7 @@ function computeLayout() {
     const pt = PLACE_TYPES[p.type] || PLACE_TYPES.town, size = pt.size;
     let text = p.name || '', italic = p.type === 'ruin' || p.type === 'shrine', w;
     if (p.type === 'peak') text = (p.height ? Number(p.height).toLocaleString('en-US') : '');
+    if (p.type === 'poi') text = '';
     if (!text) { places.set(p.id, null); continue; }
     if (italic) { w = [...text].reduce((a, ch) => a + mw(true, 400, ch) * size, 0); }
     else if (p.type === 'peak') { w = [...text].reduce((a, ch) => a + mw(false, 400, ch) * size, 0); }
@@ -1956,6 +1979,10 @@ function drawPlace(c, p, lay, hideSym) {
       c.fillStyle = INK; for (const [dx, dy] of [[0, -1.75], [-1.75, 1.25], [1.75, 1.25]]) { c.beginPath(); c.arc(x + dx, y + dy, 0.8, 0, 7); c.fill(); } break;
     case 'shrine':
       c.fillStyle = '#fbfbf7'; c.beginPath(); c.moveTo(x, y - 2.6); c.lineTo(x + 2.6, y); c.lineTo(x, y + 2.6); c.lineTo(x - 2.6, y); c.closePath(); c.fill(); c.stroke(); break;
+    case 'poi': {
+      c.fillStyle = '#fff'; c.lineWidth = 0.6; c.beginPath(); c.arc(x, y, 4.2, 0, 7); c.fill(); c.stroke();
+      c.fillStyle = INK; c.font = fontStr(false, 700, 5.6); c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(poiNumber(p)), x, y + 0.3); c.textBaseline = 'alphabetic'; break;
+    }
     case 'peak':
       c.fillStyle = INK; c.beginPath(); c.moveTo(x, y - 3); c.lineTo(x - 2.75, y + 2); c.lineTo(x + 2.75, y + 2); c.closePath(); c.fill(); break;
     default:
@@ -1965,14 +1992,47 @@ function drawPlace(c, p, lay, hideSym) {
   if (lay.italic) { c.font = fontStr(true, 400, lay.size); c.fillStyle = ink; c.textAlign = lay.align; c.textBaseline = 'alphabetic'; c.fillText(lay.text, lay.x, lay.y); }
   else if (p.type === 'peak') { c.font = fontStr(false, 400, lay.size); c.fillStyle = ink; c.textAlign = lay.align; c.textBaseline = 'alphabetic'; c.fillText(lay.text, lay.x, lay.y); }
   else {
-    drawSC(c, lay.text, lay.x, lay.y, lay.size, lay.align, ink);
+    if (p.type === 'capital') { c.font = fontStr(false, 700, lay.size); c.fillStyle = ink; c.textAlign = lay.align; c.textBaseline = 'alphabetic'; c.fillText(lay.text, lay.x, lay.y); }
+    else drawSC(c, lay.text, lay.x, lay.y, lay.size, lay.align, ink);
   }
+}
+function drawKey(c) {
+  const k = S.p.key || {}; if (k.show === false) return;
+  const C = S.p.countries || [], pois = S.places.filter((p) => p.type === 'poi');
+  if (!C.length && !pois.length) return;
+  const sc = Math.max(0.6, Math.min(MW, MH) / 1000), pad = 9 * sc, lh = 11 * sc, wBox = 168 * sc;
+  const caps = new Map(); for (const p of S.places) if (p.type === 'capital') { const id = countryAt(p.x, p.y); if (id && !caps.has(id)) caps.set(id, p.name); }
+  let hgt = pad;
+  if (C.length) hgt += lh * 1.3 + C.length * lh * 2.05;
+  if (pois.length) hgt += (C.length ? lh * 0.7 : 0) + lh * 1.3 + pois.length * lh * 1.05;
+  hgt += pad * 0.6;
+  const m = 10 * sc, corner = k.corner || 'tr';
+  const x0 = corner.includes('l') ? m : MW - m - wBox, y0 = corner.includes('t') ? m : MH - m - hgt;
+  c.save(); c.fillStyle = 'rgba(255,255,255,0.96)'; c.strokeStyle = '#3a3a3a'; c.lineWidth = 0.6 * sc; c.fillRect(x0, y0, wBox, hgt); c.strokeRect(x0, y0, wBox, hgt);
+  c.textAlign = 'left'; c.textBaseline = 'alphabetic'; let y = y0 + pad + lh * 0.75; const x = x0 + pad;
+  const head = (t) => { c.font = fontStr(false, 700, 7.6 * sc); c.fillStyle = INK; c.fillText(t, x, y); y += lh * 1.3; };
+  if (C.length) {
+    head('COUNTRIES');
+    C.forEach((ct, i) => {
+      c.fillStyle = ct.color; c.fillRect(x, y - lh * 0.8, 15 * sc, 10 * sc); c.strokeStyle = '#96acb8'; c.lineWidth = 0.5 * sc; c.strokeRect(x, y - lh * 0.8, 15 * sc, 10 * sc);
+      c.fillStyle = INK; c.font = fontStr(false, 700, 8.2 * sc); c.fillText(ct.name.toUpperCase(), x + 21 * sc, y);
+      c.font = fontStr(false, 400, 7.4 * sc); c.fillStyle = '#4a5155'; c.fillText(caps.has(i + 1) ? 'Capital: ' + caps.get(i + 1) : 'No capital placed', x + 21 * sc, y + lh * 0.95);
+      y += lh * 2.05;
+    });
+  }
+  if (pois.length) {
+    if (C.length) y += lh * 0.7;
+    head('KEY TO NUMBERED PLACES');
+    pois.forEach((p, i) => { c.font = fontStr(false, 700, 8 * sc); c.fillStyle = INK; c.fillText((i + 1) + '.', x, y); c.font = fontStr(false, 400, 8 * sc); c.fillText(p.name || '', x + 14 * sc, y); y += lh * 1.05; });
+  }
+  c.restore();
 }
 function drawObjects(c) {
   if (layoutDirty) computeLayout();
   if (vis('labels')) for (const Lb of S.labels) { const lay = LAYOUT.labels.get(Lb.id); if (lay) drawLabel(c, Lb, lay); }
   const sym = vis('symbols'), nm = vis('names');
   if (sym || nm) for (const p of S.places) drawPlace(c, p, nm ? LAYOUT.places.get(p.id) : null, !sym);
+  drawKey(c);
 }
 
 // ===================================================================== view drawing
@@ -2088,10 +2148,12 @@ const TOOLS = [
   { id: 'road', name: 'Roads', key: 'r', hint: 'Click to add points. Double-click or press Enter to finish, Esc to cancel.', icon: '<path d="M4 20c2-6 7-5 8-9s5-6 8-7" /><path d="M4 20c2-6 7-5 8-9s5-6 8-7" stroke-dasharray="1 3" transform="translate(2 1)" opacity=".5"/>' },
   { id: 'place', name: 'Places', key: 'p', hint: 'Click to drop a settlement or site. Names are invented for you; edit them on the right.', icon: '<circle cx="12" cy="12" r="5" fill="currentColor" fill-opacity=".2"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/>' },
   { id: 'label', name: 'Labels', key: 't', hint: 'Click to place a label. Set its text, angle and curve on the right.', icon: '<path d="M5 19 11 5h2l6 14M7.5 14h9"/>' },
-  { id: 'foreign', name: 'Borders', key: 'b', brush: true, layer: 'foreign', modes: ['Foreign land', 'Your realm'], hint: 'Paint land outside your realm. It turns pale and gets a purple border.', icon: '<path d="M4 5c3 2 2 5 5 6s2 5 5 6 3 2 6 2" stroke-dasharray="2.5 2.2"/>' },
+  { id: 'foreign', name: 'Countries', key: 'b', brush: true, layer: 'country', modes: ['Paint country', 'Unclaim'], hint: 'Pick a country on the right, then paint or outline its land. Borders form where countries meet.', icon: '<path d="M4 5c3 2 2 5 5 6s2 5 5 6 3 2 6 2" stroke-dasharray="2.5 2.2"/>' },
   { id: 'rline', name: 'Regions', key: 'y', hint: 'Click to add points along a region border. Double-click or press Enter to finish, Esc to cancel.', icon: '<path d="M4 4h16v16H4z" stroke-opacity="0.45"/><path d="M9 4c1 4-2 6 0 9s4 3 3 7" /><path d="M9 13c3-1 6 1 11-1" />' },
 ].filter((t) => !['plat', 'dry', 'forest', 'dots', 'marsh'].includes(t.id));
 const isBrush = (id) => id === 'eraser' || !!(TOOLS.find((t) => t.id === id) || {}).brush;
+const COUNTRY_COLS = ['#f9f2e4', '#eee2cb', '#e2e9d6', '#f2e2de', '#e4e6f0', '#f4ead2', '#dfe9e6', '#efe0ea'];
+function activeCountry() { const C = S.p.countries || []; if (!C.length) return 0; ui.country = clamp(ui.country || 1, 1, C.length); return ui.country; }
 const brushRadius = () => ui.tool === 'eraser' ? Math.max(ui.eraser.size, 0.5) : ui.brush.size;
 function buildTools() {
   const nav = $('tools'); nav.innerHTML = '';
@@ -2182,7 +2244,7 @@ function updateUndoUI() { $('undoBtn').disabled = !hist.undo.length; $('redoBtn'
 function afterLayerChange(name, full) {
   if (full) sketchAll();
   if (name === 'land' || name === 'mtn') markTerrainStale();
-  if (name === 'plat' || name === 'lvlw' || name === 'dry' || name === 'foreign' || name === 'ice' || name === 'forest') scheduleRaster();
+  if (name === 'plat' || name === 'lvlw' || name === 'dry' || name === 'foreign' || name === 'country' || name === 'ice' || name === 'forest') scheduleRaster();
   if (name === 'dots' || name === 'marsh' || name === 'foreign' || name === 'ice' || name === 'forest') scheduleStatic();
   if (name === 'foreign') relayout();
   autosave();
@@ -2237,10 +2299,12 @@ function stampDab(name, mx, my, erase, rMi) {
   const L = Ls[name], cm = MW / PW, cx = mx / cm, cy = my / cm, reach = rMi * (ui.brush.tip === 'jagged' ? 1.6 : 1) / cm;
   const flow = 0.12 + 0.55 * ui.brush.strength;
   const x0 = Math.max(0, Math.floor(cx - reach)), x1 = Math.min(PW - 1, Math.ceil(cx + reach)), y0 = Math.max(0, Math.floor(cy - reach)), y1 = Math.min(PH - 1, Math.ceil(cy + reach));
+  const cid = name === 'country' ? (erase ? 0 : activeCountry() / 255) : 0;
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
     const ax = (x + 0.5) * cm, ay = (y + 0.5) * cm;
     const d = tipD(ax - mx, ay - my, ax, ay, rMi); if (d >= 1) continue;
     const w = tipW(d, ax, ay, rMi) * flow, i = y * PW + x; if (w <= 0) continue;
+    if (name === 'country') { if (tipW(d, ax, ay, rMi) > 0.3) L[i] = cid; continue; }
     L[i] = erase ? L[i] * (1 - (name === 'mtn' ? Math.min(1, w * 2.5) : w)) : L[i] + (1 - L[i]) * w;
     if (name === 'mtn') Ls.calm[i] = erase ? Ls.calm[i] + (1 - Ls.calm[i]) * Math.min(1, w * 2.5) : Ls.calm[i] * (1 - w);
     if (C) C[i] = erase ? C[i] + (1 - C[i]) * w : C[i] * (1 - w);
@@ -2327,13 +2391,16 @@ function hitTest(mx, my) {
 }
 
 // ===================================================================== object creation
+function countryAt(x, y) { const L = S.layers.country; if (!L || !(S.p.countries || []).length) return 0; return Math.round(L[clamp(Math.floor(y / MH * PH), 0, PH - 1) * PW + clamp(Math.floor(x / MW * PW), 0, PW - 1)] * 255); }
+function poiNumber(p) { let k = 0; for (const q of S.places) { if (q.type === 'poi') k++; if (q === p) return k; } return 0; }
 function addPlace(type, x, y) {
   pushObjUndo();
   const p = { id: nid(), type, x, y, name: type === 'peak' ? '' : genName(), side: 'auto' };
   if (type === 'peak') { const e = elevAt(x, y); p.height = e != null && e >= 0 ? feetFor(e) : 9000; }
   if (type === 'ruin') p.name = 'Ruins of ' + genName('town');
   if (type === 'shrine') p.name = 'Shrine of ' + genName('town');
-  if (type === 'capital') for (const q of S.places) if (q.type === 'capital') q.type = 'city';
+  if (type === 'capital') { const cc = countryAt(x, y); for (const q of S.places) if (q.type === 'capital' && countryAt(q.x, q.y) === cc) q.type = 'city'; }
+  if (type === 'poi') p.name = 'Place of interest';
   S.places.push(p); afterObjectsChange(); select('place', p.id);
 }
 function addLabel(style, x, y) {
@@ -2345,16 +2412,15 @@ function addLabel(style, x, y) {
 }
 function fillOutline(d) {
   // exact polygon fill into the border layer, with sub-cell antialiasing on the edge
-  const L = S.layers.foreign, cm = MW / PW, pts = d.pts, v = d.erase ? 0 : 1;
-  pushLayerUndo('foreign');
+  const L = S.layers.country, cm = MW / PW, pts = d.pts, v = d.erase ? 0 : activeCountry() / 255;
+  pushLayerUndo('country');
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
   const inside = (px, py) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > py) !== (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) c = !c; } return c; };
   for (let gy = Math.max(0, Math.floor(y0 / cm) - 1); gy <= Math.min(PH - 1, Math.ceil(y1 / cm) + 1); gy++) for (let gx = Math.max(0, Math.floor(x0 / cm) - 1); gx <= Math.min(PW - 1, Math.ceil(x1 / cm) + 1); gx++) {
     let c = 0; for (const [ox, oy] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]) if (inside((gx + ox) * cm, (gy + oy) * cm)) c++;
-    if (!c) continue; const i = gy * PW + gx, w = c / 4;
-    L[i] = L[i] * (1 - w) + v * w;
+    if (c < 2) continue; L[gy * PW + gx] = v;
   }
-  afterLayerChange('foreign', false); autosave();
+  afterLayerChange('country', false); autosave();
 }
 function finishRoad() {
   const d = ui.draft; ui.draft = null;
@@ -2390,6 +2456,7 @@ view.addEventListener('pointerdown', (e) => {
     eraseStamp(mx, my, stroke.restore); redraw(); return;
   }
   const t = TOOLS.find((x) => x.id === ui.tool);
+  if (ui.tool === 'foreign' && !(S.p.countries || []).length) { addCountry(); }
   if (ui.tool === 'foreign' && ui.borderMode === 'outline') {
     if (!ui.draft) ui.draft = { kind: 'outline', erase: ui.brush.erase !== e.altKey, pts: [] };
     const last = ui.draft.pts[ui.draft.pts.length - 1], first = ui.draft.pts[0];
@@ -2634,22 +2701,45 @@ function drawTipIcon(cv, k) {
   c.putImageData(im, 0, 0);
   Object.assign(ui.brush, save);
 }
+function addCountry() {
+  const C = S.p.countries || (S.p.countries = []);
+  C.push({ name: C.length ? genName('realm') : (S.name || 'Home'), color: COUNTRY_COLS[C.length % COUNTRY_COLS.length] });
+  ui.country = C.length; autosave(); scheduleRaster(); redraw();
+}
+function countryList() {
+  const C = S.p.countries || [], act = activeCountry();
+  const list = h('div', { class: 'ctylist' });
+  C.forEach((c, k) => {
+    const id = k + 1;
+    const nm = h('input', { class: 'txt', value: c.name, 'aria-label': 'Country name', style: 'flex:1' });
+    nm.onchange = () => { c.name = nm.value.trim() || c.name; autosave(); redraw(); };
+    const col = h('input', { type: 'color', value: c.color, 'aria-label': 'Country colour', style: 'width:34px;height:30px;padding:0;border:1px solid var(--line);border-radius:5px;background:none' });
+    col.oninput = () => { c.color = col.value; scheduleRaster(); };
+    col.onchange = autosave;
+    const pick = h('input', { type: 'radio', name: 'actCty', 'aria-label': 'Paint ' + c.name }); pick.checked = id === act;
+    pick.onchange = () => { ui.country = id; renderInspector(); };
+    const del = h('button', { class: 'btn', text: '✕', title: 'Delete country', onclick: () => {
+      pushLayerUndo('country'); const L = S.layers.country;
+      for (let i = 0; i < L.length; i++) { const v = Math.round(L[i] * 255); if (v === id) L[i] = 0; else if (v > id) L[i] = (v - 1) / 255; }
+      C.splice(k, 1); ui.country = Math.max(1, act > id ? act - 1 : act); afterLayerChange('country', false); autosave(); renderInspector(); redraw(); } });
+    list.append(h('div', { style: 'display:flex;gap:6px;align-items:center' + (id === act ? ';background:var(--accent-soft);border-radius:6px;padding:3px' : ';padding:3px') }, pick, col, nm, del));
+  });
+  return [h('h3', { text: 'Countries' }), list,
+    h('div', { class: 'acts' }, h('button', { class: 'btn', text: '+ Add country', onclick: () => { addCountry(); renderInspector(); } })),
+    slider('pJag', 'Border jaggedness', S.p.borderJag == null ? 0.7 : S.p.borderJag, 0, 1.5, 0.05, (v) => Math.round(v * 100) + '%', (v) => { S.p.borderJag = v; }, () => { scheduleRaster(); autosave(); })];
+}
 function borderExtras() {
-  const exact = !(S.p.borderSnap > 0) && !(S.p.borderRough > 0);
-  const c = h('input', { type: 'checkbox', id: 'bExact' }); c.checked = exact;
-  c.onchange = () => { if (c.checked) { S.p.borderSnap = 0; S.p.borderRough = 0; } else { S.p.borderSnap = 0.6; S.p.borderRough = 1; } scheduleRaster(); autosave(); };
   const out = ui.borderMode === 'outline';
-  return [
+  return [...countryList(),
     h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Draw by' }), seg('borderMode', [['paint', 'Brush'], ['outline', 'Outline']], out ? 'outline' : 'paint', (k) => { ui.borderMode = k; ui.draft = null; renderInspector(); redraw(); })),
     out ? h('p', { text: ui.draft ? `${ui.draft.pts.length} point${ui.draft.pts.length === 1 ? '' : 's'}. Click the first point, double-click or press Enter to close the shape.` : 'Click point by point around the area; click the first point (or double-click) to close it. The border follows your points exactly.' }) : null,
     out ? h('div', { class: 'acts' },
       h('button', { class: 'btn primary', text: 'Close shape', disabled: !(ui.draft && ui.draft.pts.length >= 3), onclick: () => { finishRoad(); renderInspector(); } }),
       h('button', { class: 'btn', text: 'Cancel', disabled: !ui.draft, onclick: () => { ui.draft = null; renderInspector(); redraw(); } })) : null,
-    h('label', { class: 'check' }, c, 'Exact edges (the border goes exactly where you draw)'),
   ].filter(Boolean);
 }
 function brushInspector(t) {
-  if (t.layer === 'foreign' && ui.borderMode === 'outline') return h('div', { class: 'sec' }, h('h3', { text: 'Borders' }),
+  if (t.layer === 'country' && ui.borderMode === 'outline') return h('div', { class: 'sec' }, h('h3', { text: 'Countries' }),
     seg('brushMode', [['add', t.modes[0]], ['erase', t.modes[1]]], ui.brush.erase ? 'erase' : 'add', (k) => { ui.brush.erase = k === 'erase'; if (ui.draft) ui.draft.erase = ui.brush.erase; redraw(); }),
     ...borderExtras());
   const isLvl = t.layer === 'lvlw';
@@ -2672,7 +2762,7 @@ function brushInspector(t) {
       isLvl ? null : h('button', { class: 'btn', text: 'Fill whole map', onclick: () => fillLayer(t.layer, 1) }),
       h('button', { class: 'btn', text: isLvl ? 'Clear all levels' : 'Clear layer', onclick: () => fillLayer(t.layer, 0) })),
     h('p', {}, h('span', { class: 'keys', text: '[' }), ' ', h('span', { class: 'keys', text: ']' }), ' size · ', h('span', { class: 'keys', text: 'X' }), ' or hold ', h('span', { class: 'keys', text: 'Alt' }), ' to switch mode · ', h('span', { class: 'keys', text: 'Shift' }), '-click for a straight line'));
-  if (t.layer === 'foreign') parts.push(...borderExtras());
+  if (t.layer === 'country') parts.push(...borderExtras());
   if (t.layer === 'land' || t.layer === 'mtn') parts.push(autoGenCheck(), h('p', { text: `New strokes use ${Math.round((S.p.coastDrift == null ? 0.2 : S.p.coastDrift) * 100)}% drift (Map settings → Coastline).` }));
   if (isLvl) {
     let any = false; for (const v of S.layers.plat) if (v > 0.02) { any = true; break; }
@@ -3250,6 +3340,8 @@ function mapInspector() {
     slider('pShade', 'Relief shading', S.p.shade, 0, 2, 0.05, pct, () => {}, rast((v) => { S.p.shade = v; })),
     slider('pRiv', 'River density', S.p.rivers, 0.3, 3, 0.05, pct, () => {}, (v) => { S.p.rivers = v; computeRivers(); buildCostGrid(); scheduleRoads(); scheduleStatic(); autosave(); }),
     slider('pGridStep', 'Graticule spacing', S.p.gridStep, 60, 400, 5, (v) => Math.round(v) + ' mi', (v) => { S.p.gridStep = v; scheduleStatic(); }, autosave),
+    (() => { const k = S.p.key || (S.p.key = { show: true, corner: 'tr' }); const c = h('input', { type: 'checkbox', id: 'pKey' }); c.checked = k.show !== false; c.onchange = () => { k.show = c.checked; redraw(); autosave(); }; return h('label', { class: 'check' }, c, 'Key box (countries and numbered places)'); })(),
+    h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Key corner' }), seg('pKeyCorner', [['tl', 'Top left'], ['tr', 'Top right'], ['bl', 'Bottom left'], ['br', 'Bottom right']], (S.p.key || {}).corner || 'tr', (v) => { (S.p.key || (S.p.key = {})).corner = v; redraw(); autosave(); })),
     h('label', { class: 'check' }, (() => { const c = h('input', { type: 'checkbox', id: 'pRoads' }); c.checked = S.p.autoRoads; c.onchange = () => { S.p.autoRoads = c.checked; scheduleRoads(); autosave(); }; return c; })(), 'Auto-connect towns with roads')));
   {
     const on = new Set(nameRegionsOn()), boxes = [];

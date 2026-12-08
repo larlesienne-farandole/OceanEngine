@@ -700,9 +700,13 @@ function renderRaster(st, T, W, H) {
   const rough = P.borderRough == null ? 1 : P.borderRough;
   const featB = foS.feat ? resize(blur(foS.feat, sw, sh, 1.2), sw, sh, W, H) : null;
   const fo = new Uint8Array(n), ff = 70 / ref, ff2 = 260 / ref, wf1 = 9 / ref, wf2 = 34 / ref, wa1 = 0.010 * rough / fs, wa2 = 0.0035 * rough / fs;
+  const exact = !(P.borderSnap > 0) && !(rough > 0);
+  const fpe = exact ? blur(L.foreign, pw, ph, 0.6) : null;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const i = y * W + x;
     if (!land[i]) continue;
+    // exact borders: straight from the painted layer, at paint resolution
+    if (exact) { fo[i] = sampleBil(fpe, pw, ph, (x + 0.5) / W, (y + 0.5) / H) >= 0.5 ? 1 : 0; continue; }
     // meander the line at several scales, except where it already rides a river or ridge
     const calm = featB ? Math.max(0, 1 - featB[i] * 2.2) : 1;
     const u = (x + 0.5) / W + calm * (wa1 * fbm(x * wf1, y * wf1, seed + 52, 3) + wa2 * fbm(x * wf2, y * wf2, seed + 53, 2));
@@ -1323,7 +1327,7 @@ function makeInlineWorker(kind) {
 // ===================================================================== state
 const S = {
   name: APP_NAME, seed: 7,
-  p: { style: 'flat', coast: 1, hills: 0.6, mtnH: 1, plat: 1, shade: 1, rivers: 1, quality: 'standard', grid: true, gridStep: 155, autoRoads: false, borderSnap: 0.6, borderRough: 1, drown: 0, coastDetail: 1, coastDrift: 0.2,
+  p: { style: 'flat', coast: 1, hills: 0.6, mtnH: 1, plat: 1, shade: 1, rivers: 1, quality: 'standard', grid: true, gridStep: 155, autoRoads: false, borderSnap: 0, borderRough: 0, drown: 0, coastDetail: 1, coastDrift: 0.2,
        pure: false, show: { labels: true, names: true, symbols: true, roads: true, borders: true, rivers: false, texture: false, regionlines: true } },
   layers: E.emptyLayers(PW, PH),
   places: [], labels: [], roads: [],
@@ -2339,8 +2343,22 @@ function addLabel(style, x, y) {
   S.labels.push(Lb); afterObjectsChange(false); select('label', Lb.id);
   setTimeout(() => { const t = $('selText'); if (t) { t.focus(); t.select(); } }, 30);
 }
+function fillOutline(d) {
+  // exact polygon fill into the border layer, with sub-cell antialiasing on the edge
+  const L = S.layers.foreign, cm = MW / PW, pts = d.pts, v = d.erase ? 0 : 1;
+  pushLayerUndo('foreign');
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  const inside = (px, py) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > py) !== (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) c = !c; } return c; };
+  for (let gy = Math.max(0, Math.floor(y0 / cm) - 1); gy <= Math.min(PH - 1, Math.ceil(y1 / cm) + 1); gy++) for (let gx = Math.max(0, Math.floor(x0 / cm) - 1); gx <= Math.min(PW - 1, Math.ceil(x1 / cm) + 1); gx++) {
+    let c = 0; for (const [ox, oy] of [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]]) if (inside((gx + ox) * cm, (gy + oy) * cm)) c++;
+    if (!c) continue; const i = gy * PW + gx, w = c / 4;
+    L[i] = L[i] * (1 - w) + v * w;
+  }
+  afterLayerChange('foreign', false); autosave();
+}
 function finishRoad() {
   const d = ui.draft; ui.draft = null;
+  if (d && d.kind === 'outline') { if (d.pts.length >= 3) fillOutline(d); redraw(); return; }
   if (d && d.pts.length >= 2) { pushObjUndo(); const r = { id: nid(), kind: d.kind, pts: d.pts }; if (d.kind === 'river') { r.size = d.size || 'river'; r.meander = 1; } S.roads.push(r); afterObjectsChange(false); select('road', r.id); }
   redraw();
 }
@@ -2372,6 +2390,14 @@ view.addEventListener('pointerdown', (e) => {
     eraseStamp(mx, my, stroke.restore); redraw(); return;
   }
   const t = TOOLS.find((x) => x.id === ui.tool);
+  if (ui.tool === 'foreign' && ui.borderMode === 'outline') {
+    if (!ui.draft) ui.draft = { kind: 'outline', erase: ui.brush.erase !== e.altKey, pts: [] };
+    const last = ui.draft.pts[ui.draft.pts.length - 1], first = ui.draft.pts[0];
+    // clicking the first point again closes the shape
+    if (first && ui.draft.pts.length >= 3 && Math.hypot(first[0] - mx, first[1] - my) < 6 / V.s) { finishRoad(); renderInspector(); return; }
+    if (!last || Math.hypot(last[0] - mx, last[1] - my) > 2 / V.s) ui.draft.pts.push([mx, my]);
+    renderInspector(); redraw(); return;
+  }
   if (t && t.brush) {
     const erase = ui.brush.erase !== e.altKey;
     pushLayerUndo(t.layer);
@@ -2478,7 +2504,7 @@ function pointerEnd(e) {
 view.addEventListener('pointerup', pointerEnd);
 view.addEventListener('pointercancel', pointerEnd);
 view.addEventListener('pointerleave', () => { mouse.in = false; redraw(); });
-view.addEventListener('dblclick', (e) => { if ((ui.tool === 'road' || ui.tool === 'river' || ui.tool === 'rline') && ui.draft) { ui.draft.pts.pop(); finishRoad(); renderInspector(); } });
+view.addEventListener('dblclick', (e) => { if ((ui.tool === 'road' || ui.tool === 'river' || ui.tool === 'rline' || ui.tool === 'foreign') && ui.draft) { ui.draft.pts.pop(); finishRoad(); renderInspector(); } });
 view.addEventListener('contextmenu', (e) => e.preventDefault());
 view.addEventListener('wheel', (e) => {
   e.preventDefault();
@@ -2608,7 +2634,24 @@ function drawTipIcon(cv, k) {
   c.putImageData(im, 0, 0);
   Object.assign(ui.brush, save);
 }
+function borderExtras() {
+  const exact = !(S.p.borderSnap > 0) && !(S.p.borderRough > 0);
+  const c = h('input', { type: 'checkbox', id: 'bExact' }); c.checked = exact;
+  c.onchange = () => { if (c.checked) { S.p.borderSnap = 0; S.p.borderRough = 0; } else { S.p.borderSnap = 0.6; S.p.borderRough = 1; } scheduleRaster(); autosave(); };
+  const out = ui.borderMode === 'outline';
+  return [
+    h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Draw by' }), seg('borderMode', [['paint', 'Brush'], ['outline', 'Outline']], out ? 'outline' : 'paint', (k) => { ui.borderMode = k; ui.draft = null; renderInspector(); redraw(); })),
+    out ? h('p', { text: ui.draft ? `${ui.draft.pts.length} point${ui.draft.pts.length === 1 ? '' : 's'}. Click the first point, double-click or press Enter to close the shape.` : 'Click point by point around the area; click the first point (or double-click) to close it. The border follows your points exactly.' }) : null,
+    out ? h('div', { class: 'acts' },
+      h('button', { class: 'btn primary', text: 'Close shape', disabled: !(ui.draft && ui.draft.pts.length >= 3), onclick: () => { finishRoad(); renderInspector(); } }),
+      h('button', { class: 'btn', text: 'Cancel', disabled: !ui.draft, onclick: () => { ui.draft = null; renderInspector(); redraw(); } })) : null,
+    h('label', { class: 'check' }, c, 'Exact edges (the border goes exactly where you draw)'),
+  ].filter(Boolean);
+}
 function brushInspector(t) {
+  if (t.layer === 'foreign' && ui.borderMode === 'outline') return h('div', { class: 'sec' }, h('h3', { text: 'Borders' }),
+    seg('brushMode', [['add', t.modes[0]], ['erase', t.modes[1]]], ui.brush.erase ? 'erase' : 'add', (k) => { ui.brush.erase = k === 'erase'; if (ui.draft) ui.draft.erase = ui.brush.erase; redraw(); }),
+    ...borderExtras());
   const isLvl = t.layer === 'lvlw';
   const parts = [h('h3', { text: t.name + ' brush' }), h('p', { text: t.hint })];
   if (isLvl) {
@@ -2621,7 +2664,7 @@ function brushInspector(t) {
     parts.push(grid);
   }
   parts.push(
-    seg('brushMode', [['add', t.modes[0]], ['erase', t.modes[1]]], ui.brush.erase ? 'erase' : 'add', (k) => { ui.brush.erase = k === 'erase'; redraw(); }),
+    seg('brushMode', [['add', t.modes[0]], ['erase', t.modes[1]]], ui.brush.erase ? 'erase' : 'add', (k) => { ui.brush.erase = k === 'erase'; if (ui.draft && ui.draft.kind === 'outline') ui.draft.erase = ui.brush.erase; redraw(); }),
     slider('brushSize', 'Size', ui.brush.size, 4, Math.max(220, Math.round(Math.max(MW, MH) * 0.22)), 1, (v) => Math.round(v) + ' mi', (v) => { ui.brush.size = v; redraw(); }),
     slider('brushStr', 'Strength', ui.brush.strength, 0.05, 1, 0.05, pct, (v) => { ui.brush.strength = v; }),
     tipControls(),
@@ -2629,6 +2672,7 @@ function brushInspector(t) {
       isLvl ? null : h('button', { class: 'btn', text: 'Fill whole map', onclick: () => fillLayer(t.layer, 1) }),
       h('button', { class: 'btn', text: isLvl ? 'Clear all levels' : 'Clear layer', onclick: () => fillLayer(t.layer, 0) })),
     h('p', {}, h('span', { class: 'keys', text: '[' }), ' ', h('span', { class: 'keys', text: ']' }), ' size · ', h('span', { class: 'keys', text: 'X' }), ' or hold ', h('span', { class: 'keys', text: 'Alt' }), ' to switch mode · ', h('span', { class: 'keys', text: 'Shift' }), '-click for a straight line'));
+  if (t.layer === 'foreign') parts.push(...borderExtras());
   if (t.layer === 'land' || t.layer === 'mtn') parts.push(autoGenCheck(), h('p', { text: `New strokes use ${Math.round((S.p.coastDrift == null ? 0.2 : S.p.coastDrift) * 100)}% drift (Map settings → Coastline).` }));
   if (isLvl) {
     let any = false; for (const v of S.layers.plat) if (v > 0.02) { any = true; break; }
@@ -2686,7 +2730,7 @@ function shapeInspector() {
   const o = ui.shape, L = ui.lastShape && ui.lastShape.type === 'mass' ? ui.lastShape : null, re = () => { if (L) applyShape(); };
   return h('div', { class: 'sec' }, 
     h('p', { text: L ? 'Change the settings or reroll; the last landmass updates in place. Drag a new box to make another.' : 'Drag a box on the map. A landmass grows inside it and joins any land already there.' }),
-    seg('shapeKind', [['mass', 'Landmass'], ['peninsula', 'Peninsula'], ['islands', 'Islands']], o.kind, (k) => { o.kind = k; re(); }),
+    seg('shapeKind', [['islands', 'Islands'], ['ridges', 'Ridges'], ['mass', 'Landmass'], ['peninsula', 'Peninsula']], o.kind, (k) => { o.kind = k; re(); }),
     slider('shapeFill', 'Land in the box', o.fill, 0.2, 0.85, 0.01, (v) => Math.round(v * 100) + '%', (v) => { o.fill = v; }, () => re()),
     slider('shapeRough', 'Coast ruggedness', o.rough, 0, 2, 0.05, (v) => Math.round(v * 100) + '%', (v) => { o.rough = v; }, () => re()),
     slider('shapeMtn', 'Mountains', o.mtn, 0, 1, 0.05, (v) => Math.round(v * 100) + '%', (v) => { o.mtn = v; }, () => re()),
@@ -2982,10 +3026,18 @@ function growShape(box, seed, o) {
     const wa = 0.3 + 0.12 * rough;
     const wx = wa * fbm(X * 1.6, Y * 1.6, s1 + 2, 3), wy = wa * fbm(X * 1.6 + 5.2, Y * 1.6, s1 + 3, 3);
     let b = fbm((X + wx) * freq, (Y + wy) * freq, s1 + 1, 6) * 0.5 + fbm(X * 9, Y * 9, s1 + 4, 3) * (0.05 + 0.06 * rough) + fbm(X * 24, Y * 24, s1 + 5, 2) * 0.03 * rough;
+    if (o.kind === 'ridges') {
+      // long, bending drowned ridges: flowing, sinuous islands
+      const th = a0 + 1.6 * fbm(X * 0.9, Y * 0.9, s1 + 21, 2), ct = Math.cos(th), st = Math.sin(th);
+      const uu = (X + wx * 0.5) * ct + (Y + wy * 0.5) * st, ww = -(X + wx * 0.5) * st + (Y + wy * 0.5) * ct;
+      let rg = 0, amp = 1, fq = 4.5, nm = 0;
+      for (let o2 = 0; o2 < 5; o2++) { const q = 1 - Math.abs(2 * fbm(uu * fq, ww * fq * 3.4, s1 + 30 + o2, 1)); rg += amp * q * q; nm += amp; amp *= 0.52; fq *= 2.05; }
+      b = 0.85 * rg / nm + 0.45 * fbm(X * 2.6, Y * 2.6, s1 + 40, 4) + 0.04 * rough * fbm(X * 24, Y * 24, s1 + 41, 2);
+    }
     // fill the box, fading to sea at its edges
     const d = Math.pow(Math.pow(Math.abs(u), 3) + Math.pow(Math.abs(w), 3), 1 / 3);
     let m;
-    if (o.kind === 'islands') m = 0.12 - Math.max(0, d - 0.6) * 0.9;
+    if (o.kind === 'islands' || o.kind === 'ridges') m = 0.12 - Math.max(0, d - 0.6) * 0.9;
     else if (anchor) { const ax = anchor[0] * 2 - 1, ay = anchor[1] * 2 - 1, along = Math.hypot(u - ax, w - ay) / 2, across = Math.abs((u - ax) * ay - (w - ay) * ax) / (Math.hypot(ax, ay) || 1); m = 0.5 - along * 0.55 - across * 0.9; }
     else m = 0.55 - d * 0.95;
     const i = gy * PW + gx;
@@ -3005,7 +3057,7 @@ function growShape(box, seed, o) {
   }
   // drop specks; keep pieces that are sizeable or touch existing land
   const mask = new Uint8Array(n); for (let i = 0; i < n; i++) mask[i] = nl[i] >= 0.5 ? 1 : 0;
-  const lab = new Int32Array(n).fill(-1), minCells = Math.max(6, Math.round(n * (o.kind === 'islands' ? 0.002 : 0.004)));
+  const lab = new Int32Array(n).fill(-1), minCells = Math.max(6, Math.round(n * (o.kind === 'islands' || o.kind === 'ridges' ? 0.002 : 0.004)));
   for (let s0 = 0; s0 < n; s0++) {
     if (!mask[s0] || lab[s0] >= 0) continue;
     const qq = [s0]; lab[s0] = s0; let touches = false;
@@ -3553,7 +3605,7 @@ function insertHit(mx, my) {
 }
 
 // ===================================================================== world generator
-const SHAPES = { mixed: 'Indonesia', antilles: 'Caribbean', aegean: 'Aegean' };
+const SHAPES = { mixed: 'Indonesia', antilles: 'Caribbean', aegean: 'Aegean', archipelago: 'Ridges' };
 let worldPrevTimer = 0;
 function drawWorldPreview(cv) {
   const o = ui.world, k = 190 / Math.max(MW, MH), w = Math.max(40, Math.round(MW * k)), hh = Math.max(40, Math.round(MH * k));

@@ -782,7 +782,7 @@ function renderRaster(st, T, W, H) {
       // political reference-map style: flat cream land, flat pale-blue sea, a fine grey-blue coastline
       const icy = land[i] ? iceM[i] : seaIce[i];
       if (land[i] || seaIce[i]) {
-        if (icy) { r = 244; g = 247; b = 250; } else if (cty && cty[i]) { const c = ccol[cty[i] - 1]; r = c[0]; g = c[1]; b = c[2]; } else if (cty) { r = 234; g = 233; b = 226; } else if (fo[i]) { r = 236; g = 224; b = 204; } else { r = 249; g = 242; b = 228; }
+        if (icy) { r = 244; g = 247; b = 250; } else if (cty && cty[i]) { const c = ccol[cty[i] - 1]; r = c[0]; g = c[1]; b = c[2]; } else if (cty) { const c = ccol[0]; r = c[0]; g = c[1]; b = c[2]; } else if (fo[i]) { r = 236; g = 224; b = 204; } else { r = 249; g = 242; b = 228; }
         const open = (j) => !land[j] && !seaIce[j];
         if (land[i] && !icy && ((x > 0 && open(i - 1)) || (x < W - 1 && open(i + 1)) || (y > 0 && open(i - W)) || (y < H - 1 && open(i + W)))) { r = 150; g = 172; b = 184; }
         if (border[i]) { r = 176; g = 120; b = 110; }
@@ -2244,7 +2244,8 @@ function setTool(id) {
   ui.tool = id;
   for (const t of TOOLS) if (t.id) { const b = $('tool-' + t.id); if (b) b.setAttribute('aria-pressed', String(t.id === id)); }
   const t = TOOLS.find((x) => x.id === id);
-  if (t && t.brush && ['land', 'mtn', 'plat', 'foreign', 'dots', 'marsh'].includes(id) && ui.view === 'atlas' && hasRaster) setView('overlay');
+  if (t && t.brush && ['land', 'mtn', 'plat', 'dots', 'marsh'].includes(id) && ui.view === 'atlas' && hasRaster) setView('overlay');
+  if (id === 'foreign' && ui.view === 'overlay') setView('atlas');
   if (t && !t.brush && !['select', 'pan'].includes(id) && ui.view === 'overlay') setView('atlas');
   ui.tab = 'tool'; syncTabs();
   view.style.cursor = id === 'pan' ? 'grab' : isBrush(id) ? 'none' : id === 'select' ? 'default' : 'crosshair';

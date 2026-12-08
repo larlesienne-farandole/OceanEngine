@@ -203,6 +203,7 @@ input[type=radio],input[type=checkbox]{accent-color:var(--accent)}
       <button class="btn" id="fileBtn" aria-haspopup="true" aria-expanded="false">File <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m4 6 4 4 4-4"/></svg></button>
       <div class="pop" id="filePop" hidden>
         <button id="expPng"><b>Export map image</b><small id="expPngSize">PNG</small></button>
+        <button id="expKey"><b>Export key image</b><small>Countries, flags and numbered places on their own (PNG)</small></button>
         <button id="expJson"><b>Save project file</b><small>Everything you painted and placed (.json)</small></button>
         <button id="openJson"><b>Open project file…</b><small>Load a saved .json</small></button>
         <button id="insJson"><b>Insert a saved map…</b><small>Place another project into this one</small></button>
@@ -1996,36 +1997,89 @@ function drawPlace(c, p, lay, hideSym) {
     else drawSC(c, lay.text, lay.x, lay.y, lay.size, lay.align, ink);
   }
 }
-function drawKey(c) {
-  const k = S.p.key || {}; if (k.show === false) return;
+// ---- flags
+const FLAG_KINDS = [['h2', 'Two bands'], ['h3', 'Three bands'], ['v3', 'Tricolour'], ['cross', 'Cross'], ['canton', 'Canton'], ['diag', 'Diagonal'], ['solid', 'Plain']];
+const FLAG_EMBLEMS = [['none', 'None'], ['star', 'Star'], ['circle', 'Disc'], ['sun', 'Sun'], ['crescent', 'Crescent']];
+const FLAG_COLS = ['#b5302a', '#ffffff', '#1f4e8c', '#1e7a4a', '#f2c230', '#111111', '#6b2d73', '#e8792b', '#7cb3df'];
+function defaultFlag(k) { const R = E.mulberry32(k * 977 + 5), pick = () => FLAG_COLS[Math.floor(R() * FLAG_COLS.length)]; let c1 = pick(), c2 = pick(); while (c2 === c1) c2 = pick(); let c3 = pick(); while (c3 === c2) c3 = pick(); return { kind: FLAG_KINDS[Math.floor(R() * 6)][0], cols: [c1, c2, c3], emblem: R() < 0.5 ? FLAG_EMBLEMS[1 + Math.floor(R() * 4)][0] : 'none', ec: R() < 0.5 ? '#ffffff' : '#f2c230' }; }
+const flagImgs = new Map();
+function flagImage(src) { let im = flagImgs.get(src); if (!im) { im = new Image(); im.onload = () => redraw(); im.src = src; flagImgs.set(src, im); } return im.complete && im.naturalWidth ? im : null; }
+function drawFlag(c, f, x, y, w, h) {
+  f = f || defaultFlag(1);
+  c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip();
+  if (f.img) { const im = flagImage(f.img); if (im) c.drawImage(im, x, y, w, h); else { c.fillStyle = '#ddd'; c.fillRect(x, y, w, h); } }
+  else {
+    const [a, b, d] = f.cols; const F = (col, x0, y0, ww, hh) => { c.fillStyle = col; c.fillRect(x0, y0, ww, hh); };
+    if (f.kind === 'h2') { F(a, x, y, w, h / 2); F(b, x, y + h / 2, w, h / 2); }
+    else if (f.kind === 'h3') { F(a, x, y, w, h / 3 + 0.2); F(b, x, y + h / 3, w, h / 3 + 0.2); F(d, x, y + 2 * h / 3, w, h / 3); }
+    else if (f.kind === 'v3') { F(a, x, y, w / 3 + 0.2, h); F(b, x + w / 3, y, w / 3 + 0.2, h); F(d, x + 2 * w / 3, y, w / 3, h); }
+    else if (f.kind === 'cross') { F(a, x, y, w, h); F(b, x + w * 0.3, y, h * 0.24, h); F(b, x, y + h * 0.38, w, h * 0.24); }
+    else if (f.kind === 'canton') { F(a, x, y, w, h); F(b, x, y + h / 2, w, h / 2); F(d, x, y, w * 0.42, h * 0.55); }
+    else if (f.kind === 'diag') { F(a, x, y, w, h); c.fillStyle = b; c.beginPath(); c.moveTo(x + w, y); c.lineTo(x + w, y + h); c.lineTo(x, y + h); c.closePath(); c.fill(); }
+    else F(a, x, y, w, h);
+    const ex = f.kind === 'canton' ? x + w * 0.21 : f.kind === 'cross' ? x + w * 0.3 + h * 0.12 : x + w / 2, ey = f.kind === 'canton' ? y + h * 0.275 : y + h / 2, er = h * (f.kind === 'canton' ? 0.17 : 0.24);
+    c.fillStyle = f.ec || '#fff';
+    if (f.emblem === 'star') { c.beginPath(); for (let k = 0; k < 10; k++) { const rr = k % 2 ? er * 0.42 : er, an = -Math.PI / 2 + k * Math.PI / 5; c.lineTo(ex + Math.cos(an) * rr, ey + Math.sin(an) * rr); } c.closePath(); c.fill(); }
+    else if (f.emblem === 'circle') { c.beginPath(); c.arc(ex, ey, er, 0, 7); c.fill(); }
+    else if (f.emblem === 'sun') { c.beginPath(); c.arc(ex, ey, er * 0.55, 0, 7); c.fill(); c.strokeStyle = f.ec || '#fff'; c.lineWidth = er * 0.14; c.beginPath(); for (let k = 0; k < 12; k++) { const an = k * Math.PI / 6; c.moveTo(ex + Math.cos(an) * er * 0.72, ey + Math.sin(an) * er * 0.72); c.lineTo(ex + Math.cos(an) * er * 1.1, ey + Math.sin(an) * er * 1.1); } c.stroke(); }
+    else if (f.emblem === 'crescent') { c.beginPath(); c.arc(ex, ey, er, 0, 7); c.fill(); c.save(); c.globalCompositeOperation = 'destination-out'; c.beginPath(); c.arc(ex + er * 0.42, ey - er * 0.1, er * 0.82, 0, 7); c.fill(); c.restore(); }
+  }
+  c.restore();
+  c.strokeStyle = 'rgba(40,40,40,0.55)'; c.lineWidth = Math.max(0.3, h * 0.04); c.strokeRect(x, y, w, h);
+}
+// ---- the key: countries (flag, name, capital) and numbered places
+function keyData() {
   const C = S.p.countries || [], pois = S.places.filter((p) => p.type === 'poi');
-  if (!C.length && !pois.length) return;
-  const sc = Math.max(0.6, Math.min(MW, MH) / 1000), pad = 9 * sc, lh = 11 * sc, wBox = 168 * sc;
   const caps = new Map(); for (const p of S.places) if (p.type === 'capital') { const id = countryAt(p.x, p.y); if (id && !caps.has(id)) caps.set(id, p.name); }
+  return { C, pois, caps };
+}
+function keySize() {
+  const { C, pois } = keyData(), lh = 11, pad = 9;
   let hgt = pad;
-  if (C.length) hgt += lh * 1.3 + C.length * lh * 2.05;
+  if (C.length) hgt += lh * 1.3 + C.length * lh * 2.15;
   if (pois.length) hgt += (C.length ? lh * 0.7 : 0) + lh * 1.3 + pois.length * lh * 1.05;
-  hgt += pad * 0.6;
-  const m = 10 * sc, corner = k.corner || 'tr';
-  const x0 = corner.includes('l') ? m : MW - m - wBox, y0 = corner.includes('t') ? m : MH - m - hgt;
-  c.save(); c.fillStyle = 'rgba(255,255,255,0.96)'; c.strokeStyle = '#3a3a3a'; c.lineWidth = 0.6 * sc; c.fillRect(x0, y0, wBox, hgt); c.strokeRect(x0, y0, wBox, hgt);
+  return { w: 178, h: hgt + pad * 0.6, empty: !C.length && !pois.length };
+}
+function drawKeyAt(c, x0, y0) {
+  const { C, pois, caps } = keyData(), { w, h: hgt } = keySize(), pad = 9, lh = 11;
+  c.save(); c.fillStyle = 'rgba(255,255,255,0.97)'; c.strokeStyle = '#3a3a3a'; c.lineWidth = 0.6; c.fillRect(x0, y0, w, hgt); c.strokeRect(x0, y0, w, hgt);
   c.textAlign = 'left'; c.textBaseline = 'alphabetic'; let y = y0 + pad + lh * 0.75; const x = x0 + pad;
-  const head = (t) => { c.font = fontStr(false, 700, 7.6 * sc); c.fillStyle = INK; c.fillText(t, x, y); y += lh * 1.3; };
+  const head = (t) => { c.font = fontStr(false, 700, 7.6); c.fillStyle = INK; c.fillText(t, x, y); y += lh * 1.3; };
   if (C.length) {
     head('COUNTRIES');
     C.forEach((ct, i) => {
-      c.fillStyle = ct.color; c.fillRect(x, y - lh * 0.8, 15 * sc, 10 * sc); c.strokeStyle = '#96acb8'; c.lineWidth = 0.5 * sc; c.strokeRect(x, y - lh * 0.8, 15 * sc, 10 * sc);
-      c.fillStyle = INK; c.font = fontStr(false, 700, 8.2 * sc); c.fillText(ct.name.toUpperCase(), x + 21 * sc, y);
-      c.font = fontStr(false, 400, 7.4 * sc); c.fillStyle = '#4a5155'; c.fillText(caps.has(i + 1) ? 'Capital: ' + caps.get(i + 1) : 'No capital placed', x + 21 * sc, y + lh * 0.95);
-      y += lh * 2.05;
+      const fy = y - lh * 0.82;
+      c.fillStyle = ct.color; c.fillRect(x, fy, 5, 12.5); c.strokeStyle = '#96acb8'; c.lineWidth = 0.4; c.strokeRect(x, fy, 5, 12.5);
+      drawFlag(c, ct.flag, x + 8, fy + 0.25, 18, 12);
+      c.fillStyle = INK; c.font = fontStr(false, 700, 8.2); c.fillText(ct.name.toUpperCase(), x + 31, y);
+      c.font = fontStr(false, 400, 7.4); c.fillStyle = '#4a5155'; c.fillText(caps.has(i + 1) ? 'Capital: ' + caps.get(i + 1) : 'No capital placed', x + 31, y + lh * 0.95);
+      y += lh * 2.15;
     });
   }
   if (pois.length) {
     if (C.length) y += lh * 0.7;
     head('KEY TO NUMBERED PLACES');
-    pois.forEach((p, i) => { c.font = fontStr(false, 700, 8 * sc); c.fillStyle = INK; c.fillText((i + 1) + '.', x, y); c.font = fontStr(false, 400, 8 * sc); c.fillText(p.name || '', x + 14 * sc, y); y += lh * 1.05; });
+    pois.forEach((p, i) => { c.font = fontStr(false, 700, 8); c.fillStyle = INK; c.fillText((i + 1) + '.', x, y); c.font = fontStr(false, 400, 8); c.fillText(p.name || '', x + 14, y); y += lh * 1.05; });
   }
   c.restore();
+}
+function drawKey(c) {
+  const k = S.p.key || {}; if (k.show === false) return;
+  const sz = keySize(); if (sz.empty) return;
+  const sc = Math.max(0.6, Math.min(MW, MH) / 1000), m = 10 * sc, corner = k.corner || 'tr';
+  const x0 = corner.includes('l') ? m : MW - m - sz.w * sc, y0 = corner.includes('t') ? m : MH - m - sz.h * sc;
+  c.save(); c.translate(x0, y0); c.scale(sc, sc); drawKeyAt(c, 0, 0); c.restore();
+}
+async function exportKey() {
+  const sz = keySize(); if (sz.empty) { toast('Add a country or a numbered place first'); return; }
+  const s = 6, cv = document.createElement('canvas'); cv.width = Math.ceil(sz.w * s) + 2; cv.height = Math.ceil(sz.h * s) + 2;
+  const x = cv.getContext('2d'); x.setTransform(s, 0, 0, s, s * 0.1, s * 0.1); drawKeyAt(x, 0, 0);
+  const blob = await new Promise((r) => cv.toBlob(r, 'image/png'));
+  await saveFile(fileSlug() + '_key.png', blob);
+}
+function keyToggle() {
+  const k = S.p.key || (S.p.key = { show: true, corner: 'tr' }); const c = h('input', { type: 'checkbox', id: 'pKey2' }); c.checked = k.show !== false;
+  c.onchange = () => { k.show = c.checked; redraw(); autosave(); }; return h('label', { class: 'check' }, c, 'Show the key on the map');
 }
 function drawObjects(c) {
   if (layoutDirty) computeLayout();
@@ -2703,8 +2757,20 @@ function drawTipIcon(cv, k) {
 }
 function addCountry() {
   const C = S.p.countries || (S.p.countries = []);
-  C.push({ name: C.length ? genName('realm') : (S.name || 'Home'), color: COUNTRY_COLS[C.length % COUNTRY_COLS.length] });
+  C.push({ name: C.length ? genName('realm') : (S.name || 'Home'), color: COUNTRY_COLS[C.length % COUNTRY_COLS.length], flag: defaultFlag(C.length + 1 + (S.seed | 0)) });
   ui.country = C.length; autosave(); scheduleRaster(); redraw();
+}
+function flagEditor(ct) {
+  const f = ct.flag, up = () => { autosave(); redraw(); renderInspector(); };
+  const cin = (k) => { const i = h('input', { type: 'color', value: f.cols[k], 'aria-label': 'Flag colour ' + (k + 1), style: 'width:34px;height:28px;padding:0;border:1px solid var(--line);border-radius:5px;background:none' }); i.onchange = () => { f.cols[k] = i.value; up(); }; return i; };
+  const ec = h('input', { type: 'color', value: f.ec || '#ffffff', 'aria-label': 'Emblem colour', style: 'width:34px;height:28px;padding:0;border:1px solid var(--line);border-radius:5px;background:none' }); ec.onchange = () => { f.ec = ec.value; up(); };
+  const file = h('input', { type: 'file', accept: 'image/*', hidden: true });
+  file.onchange = () => { const fl = file.files[0]; if (!fl) return; const rd = new FileReader(); rd.onload = () => { const im = new Image(); im.onload = () => { const cv = document.createElement('canvas'); cv.width = 180; cv.height = 120; cv.getContext('2d').drawImage(im, 0, 0, 180, 120); f.img = cv.toDataURL('image/png'); up(); }; im.src = rd.result; }; rd.readAsDataURL(fl); };
+  return h('div', { class: 'sec', style: 'margin:2px 0 8px;padding:10px;border:1px solid var(--line);border-radius:8px' },
+    h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Pattern' }), h('select', { class: 'txt', onchange: (e) => { f.kind = e.target.value; up(); } }, ...FLAG_KINDS.map(([k, n]) => h('option', { value: k, selected: f.kind === k ? '' : undefined, text: n })))),
+    h('div', { style: 'display:flex;gap:6px;align-items:center' }, h('span', { class: 'lab', text: 'Colours' }), cin(0), cin(1), cin(2)),
+    h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Emblem' }), h('div', { style: 'display:flex;gap:6px' }, h('select', { class: 'txt', onchange: (e) => { f.emblem = e.target.value; up(); } }, ...FLAG_EMBLEMS.map(([k, n]) => h('option', { value: k, selected: f.emblem === k ? '' : undefined, text: n }))), ec)),
+    h('div', { class: 'acts' }, h('button', { class: 'btn', text: f.img ? 'Replace image' : 'Use an image…', onclick: () => file.click() }), f.img ? h('button', { class: 'btn', text: 'Remove image', onclick: () => { delete f.img; up(); } }) : null, h('button', { class: 'btn', text: 'Random', onclick: () => { const nf = defaultFlag(Math.floor(Math.random() * 1e5)); Object.assign(f, nf); delete f.img; up(); } })), file);
 }
 function countryList() {
   const C = S.p.countries || [], act = activeCountry();
@@ -2722,10 +2788,16 @@ function countryList() {
       pushLayerUndo('country'); const L = S.layers.country;
       for (let i = 0; i < L.length; i++) { const v = Math.round(L[i] * 255); if (v === id) L[i] = 0; else if (v > id) L[i] = (v - 1) / 255; }
       C.splice(k, 1); ui.country = Math.max(1, act > id ? act - 1 : act); afterLayerChange('country', false); autosave(); renderInspector(); redraw(); } });
-    list.append(h('div', { style: 'display:flex;gap:6px;align-items:center' + (id === act ? ';background:var(--accent-soft);border-radius:6px;padding:3px' : ';padding:3px') }, pick, col, nm, del));
+    if (!c.flag) c.flag = defaultFlag(id);
+    const fc = h('canvas', { width: 54, height: 36, title: 'Edit flag', style: 'width:27px;height:18px;cursor:pointer;flex:none' });
+    { const x = fc.getContext('2d'); x.scale(3, 3); drawFlag(x, c.flag, 0, 0, 18, 12); }
+    fc.onclick = () => { ui.flagEdit = ui.flagEdit === id ? 0 : id; renderInspector(); };
+    list.append(h('div', { style: 'display:flex;gap:6px;align-items:center' + (id === act ? ';background:var(--accent-soft);border-radius:6px;padding:3px' : ';padding:3px') }, pick, col, fc, nm, del));
+    if (ui.flagEdit === id) list.append(flagEditor(c));
   });
-  return [h('h3', { text: 'Countries' }), list,
+  return [h('h3', { text: 'Countries' }), h('p', { text: 'Click a flag to design it.' }), list,
     h('div', { class: 'acts' }, h('button', { class: 'btn', text: '+ Add country', onclick: () => { addCountry(); renderInspector(); } })),
+    keyToggle(), h('div', { class: 'acts' }, h('button', { class: 'btn', text: 'Export key image', onclick: exportKey })),
     slider('pJag', 'Border jaggedness', S.p.borderJag == null ? 0.7 : S.p.borderJag, 0, 1.5, 0.05, (v) => Math.round(v * 100) + '%', (v) => { S.p.borderJag = v; }, () => { scheduleRaster(); autosave(); })];
 }
 function borderExtras() {
@@ -3938,7 +4010,7 @@ const STANDALONE = !(window.claude && window.claude.use);
 (async () => {
   if (STANDALONE) { $('dlNote').textContent = 'Your work also autosaves in this browser.'; return; }
   try { downloads = await window.claude.use('downloads'); } catch (e) { downloads = null; }
-  if (!downloads) { $('expPng').disabled = true; $('expJson').disabled = true; $('dlNote').textContent = 'Saving files isn\u2019t available in this view. Your work autosaves in this browser.'; }
+  if (!downloads) { $('expPng').disabled = true; $('expKey').disabled = true; $('expJson').disabled = true; $('dlNote').textContent = 'Saving files isn\u2019t available in this view. Your work autosaves in this browser.'; }
 })();
 async function saveFile(filename, data) {
   if (STANDALONE) {
@@ -3993,6 +4065,7 @@ const filePop = $('filePop');
 $('fileBtn').onclick = (e) => { e.stopPropagation(); filePop.hidden = !filePop.hidden; $('fileBtn').setAttribute('aria-expanded', String(!filePop.hidden)); };
 document.addEventListener('click', (e) => { if (!filePop.hidden && !filePop.contains(e.target)) { filePop.hidden = true; $('fileBtn').setAttribute('aria-expanded', 'false'); } });
 $('expPng').onclick = () => { filePop.hidden = true; exportPng(); };
+$('expKey').onclick = () => { filePop.hidden = true; exportKey(); };
 $('expJson').onclick = () => { filePop.hidden = true; saveFile(fileSlug() + '.atlas.json', serialize()); };
 $('openJson').onclick = () => { filePop.hidden = true; $('fileIn').click(); };
 $('insJson').onclick = () => { filePop.hidden = true; $('insIn').click(); };

@@ -2453,7 +2453,6 @@ function addPlace(type, x, y) {
   if (type === 'peak') { const e = elevAt(x, y); p.height = e != null && e >= 0 ? feetFor(e) : 9000; }
   if (type === 'ruin') p.name = 'Ruins of ' + genName('town');
   if (type === 'shrine') p.name = 'Shrine of ' + genName('town');
-  if (type === 'capital') { const cc = countryAt(x, y); for (const q of S.places) if (q.type === 'capital' && countryAt(q.x, q.y) === cc) q.type = 'city'; }
   if (type === 'poi') p.name = 'Place of interest';
   S.places.push(p); afterObjectsChange(); select('place', p.id);
 }
@@ -3348,7 +3347,7 @@ function selInspector(sel) {
     const name = h('input', { class: 'txt map', id: 'selText', value: o.name || '', placeholder: o.type === 'peak' ? 'Optional name' : 'Name' });
     name.addEventListener('focus', disarm); name.addEventListener('input', () => { armEditUndo(); o.name = name.value; afterObjectsChange(false); });
     const typeSel = h('select', { class: 'txt', id: 'selType' }, Object.entries(PLACE_TYPES).map(([k, v]) => { const op = h('option', { value: k, text: v.name }); if (k === o.type) op.selected = true; return op; }));
-    typeSel.onchange = () => { pushObjUndo(); if (typeSel.value === 'capital') for (const q of S.places) if (q.type === 'capital') q.type = 'city'; o.type = typeSel.value; if (o.type === 'peak' && !o.height) { const e = elevAt(o.x, o.y); o.height = e != null && e >= 0 ? feetFor(e) : 9000; } afterObjectsChange(); renderInspector(); };
+    typeSel.onchange = () => { pushObjUndo(); o.type = typeSel.value; if (o.type === 'peak' && !o.height) { const e = elevAt(o.x, o.y); o.height = e != null && e >= 0 ? feetFor(e) : 9000; } afterObjectsChange(); renderInspector(); };
     const kids = [h('h3', { text: 'Selected ' + pt.name.toLowerCase() }),
       h('div', { class: 'row' }, h('label', { class: 'lab', for: 'selText' }, 'Name'), h('div', { style: 'display:flex;gap:6px' }, name, h('button', { class: 'btn icon', title: 'Pick another name', 'aria-label': 'Pick another name', html: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13 5.5A5.5 5.5 0 1 0 13.5 9"/><path d="M13.5 2.5v3h-3"/></svg>', onclick: () => { pushObjUndo(); const base = genName('town'); o.name = o.type === 'ruin' ? 'Ruins of ' + base : o.type === 'shrine' ? 'Shrine of ' + base : base; afterObjectsChange(false); renderInspector(); } }))),
       h('div', { class: 'row' }, h('label', { class: 'lab', for: 'selType' }, 'Type'), typeSel)];

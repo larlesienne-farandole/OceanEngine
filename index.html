@@ -1364,7 +1364,7 @@ const nid = () => 'o' + (uid++);
 const ui = { tool: 'select', view: 'atlas', tab: 'tool', sel: null, brush: { size: 40, strength: 0.6, erase: false, tip: 'soft', aspect: 0.4, angle: 30, follow: true, jag: 0.6, scatter: 0.5 }, eraser: { size: 3, restore: false }, level: 2, lastStamp: null,
   riverSize: 'river', placeType: 'town', labelStyle: 'range', roadKind: 'road', draft: null, confirm: null,
   anchor: [0.5, 0.5], insert: null,
-  shape: { fill: 0.45, rough: 1.2, mtn: 0.5, kind: 'islands', auto: true }, vary: { amount: 0.7, size: 0.5, mode: 'both' }, ranges: { style: 'range', height: 0.8, width: 0.5, branch: 0.6 }, forestGen: { time: 0.45, water: 0.75, mtn: 0.5, chance: 0.6, line: 0.75 }, forestDraw: null, clearOpt: { mtn: true, lvl: true, cover: false, borders: false, land: false }, genKind: 'mass', autoGen: true, shapeBox: null, lastShape: null,
+  shape: { fill: 0.45, rough: 1.2, mtn: 0.5, kind: 'many', auto: true, count: 10, layout: 'scatter' }, vary: { amount: 0.7, size: 0.5, mode: 'both' }, ranges: { style: 'range', height: 0.8, width: 0.5, branch: 0.6 }, forestGen: { time: 0.45, water: 0.75, mtn: 0.5, chance: 0.6, line: 0.75 }, forestDraw: null, clearOpt: { mtn: true, lvl: true, cover: false, borders: false, land: false }, genKind: 'mass', autoGen: true, shapeBox: null, lastShape: null,
   world: { shape: 'mixed', land: 0.3, mtn: 0.6, arid: 0.3, wind: 'W', realms: false, populate: true, ice: false, seed: 1 + Math.floor(Math.random() * 99999) } };
 
 // ===================================================================== map styles
@@ -2891,7 +2891,9 @@ function shapeInspector() {
   const o = ui.shape, L = ui.lastShape && ui.lastShape.type === 'mass' ? ui.lastShape : null, re = () => { if (L) applyShape(); };
   return h('div', { class: 'sec' }, 
     h('p', { text: L ? 'Change the settings or reroll; the last landmass updates in place. Drag a new box to make another.' : 'Drag a box on the map. A landmass grows inside it and joins any land already there.' }),
-    seg('shapeKind', [['islands', 'Islands'], ['ridges', 'Ridges'], ['mass', 'Landmass'], ['peninsula', 'Peninsula']], o.kind, (k) => { o.kind = k; re(); }),
+    seg('shapeKind', [['many', 'Many islands'], ['islands', 'Islands'], ['ridges', 'Ridges'], ['mass', 'Landmass'], ['peninsula', 'Peninsula']], o.kind, (k) => { o.kind = k; renderInspector(); re(); }),
+    o.kind === 'many' ? seg('shapeLayout', [['scatter', 'Scatter'], ['chain', 'Chain'], ['ring', 'Ring']], o.layout || 'scatter', (k) => { o.layout = k; re(); }) : null,
+    o.kind === 'many' ? slider('shapeCount', 'Number of islands', o.count || 10, 2, 40, 1, (v) => String(Math.round(v)), (v) => { o.count = Math.round(v); }, () => re()) : null,
     slider('shapeFill', 'Land in the box', o.fill, 0.2, 0.85, 0.01, (v) => Math.round(v * 100) + '%', (v) => { o.fill = v; }, () => re()),
     slider('shapeRough', 'Coast ruggedness', o.rough, 0, 2, 0.05, (v) => Math.round(v * 100) + '%', (v) => { o.rough = v; }, () => re()),
     slider('shapeMtn', 'Mountains', o.mtn, 0, 1, 0.05, (v) => Math.round(v * 100) + '%', (v) => { o.mtn = v; }, () => re()),
@@ -3162,6 +3164,57 @@ function growRanges(box, seed, o) {
     Ls.mtn[i] = Math.max(Ls.mtn[i], Math.min(1, m)); Ls.calm[i] *= 1 - Math.min(1, m);
   }
 }
+// Where the islands of a "Many islands" box go, in box cells. A few large islands and many small
+// ones; never overlapping, so the straits between them stay open.
+function manyIsles(bw, bh, o, R) {
+  const N = Math.max(2, Math.round(o.count || 10)), lay = o.layout || 'scatter';
+  const wts = []; for (let k = 0; k < N; k++) wts.push(0.15 + Math.pow(R(), 2.2) * 1.9);
+  if (lay !== 'scatter') wts.sort(() => R() - 0.5);
+  const sumW = wts.reduce((p, q) => p + q, 0);
+  const sc = Math.sqrt(o.fill * 0.75 * bw * bh / (Math.PI * sumW));
+  const horiz = bw >= bh, L = horiz ? bw : bh, Sh = horiz ? bh : bw;
+  const out = [], bend = (R() - 0.5) * 1.4;
+  const put = (x, y, ang, asp, r) => { const ra = r * Math.sqrt(asp), rb = r / Math.sqrt(asp); out.push({ x, y, ra, rb, c: Math.cos(ang), s: Math.sin(ang), k: R() * 50 }); };
+  if (lay === 'chain') {
+    // an island arc: long islands end to end along a gently bending line, narrow straits between
+    const tot = wts.reduce((p, w) => p + 2 * Math.sqrt(w) * sc * 1.7, 0), sq = Math.min(1, 0.86 * L / tot);
+    let t = (L - tot * sq) / 2;
+    for (const w of wts) {
+      const r = Math.sqrt(w) * sc, asp = 1.7 + R() * 1.3, len = r * Math.sqrt(asp) * sq, sh = Math.min(1, sq * 1.15);
+      t += len + r * 0.12; const tt = t / L * 2 - 1;
+      const off = Sh / 2 + bend * (tt * tt - 0.4) * Sh * 0.32 + (R() - 0.5) * Sh * 0.1, slope = 2 * bend * tt * Sh * 0.32 / (L / 2);
+      const ang = Math.atan(slope) + (R() - 0.5) * 0.35 + (horiz ? 0 : Math.PI / 2);
+      put(horiz ? t : off, horiz ? off : t, ang, asp, r * sh); t += len + r * 0.12;
+    }
+    return out;
+  }
+  if (lay === 'ring') {
+    // islands around an inner sea
+    const a0 = R() * 6.283, tot = wts.reduce((p, w) => p + Math.sqrt(w), 0); let acc = 0;
+    for (const w of wts) {
+      const th = a0 + (acc + Math.sqrt(w) / 2) / tot * 6.283; acc += Math.sqrt(w);
+      const rr = 0.7 + (R() - 0.5) * 0.14, x = bw / 2 + Math.cos(th) * bw * 0.5 * rr, y = bh / 2 + Math.sin(th) * bh * 0.5 * rr;
+      const share = Math.sqrt(w) / tot * Math.PI * (bw + bh) / 2 * 0.7, asp = 1.4 + R() * 1.2;
+      const r = Math.min(Math.sqrt(w) * sc, 0.2 * Math.min(bw, bh) * Math.sqrt(asp), 0.4 * share / Math.sqrt(asp)), tang = Math.atan2(Math.cos(th) * bh, -Math.sin(th) * bw);
+      put(x, y, tang + (R() - 0.5) * 0.35, asp, r);
+    }
+    return out;
+  }
+  // scatter: biggest first, each placed where it leaves water around the others
+  const order = wts.map((w, i) => i).sort((i, j) => wts[j] - wts[i]);
+  for (const i of order) {
+    const r = Math.sqrt(wts[i]) * sc, asp = 1 + R() * 1.4, ang = R() * 6.283, mr = r * Math.sqrt(asp);
+    let bx = 0, by = 0, bs = -1e9;
+    for (let tr = 0; tr < 40; tr++) {
+      const x = mr * 1.05 + R() * Math.max(1, bw - mr * 2.1), y = mr * 1.05 + R() * Math.max(1, bh - mr * 2.1);
+      let gap = 1e9; for (const s of out) gap = Math.min(gap, Math.hypot(x - s.x, y - s.y) - (Math.max(s.ra, s.rb) + mr) * 1.08);
+      if (gap > bs) { bs = gap; bx = x; by = y; }
+      if (gap > r * 0.6 && tr > 6) break;
+    }
+    put(bx, by, ang, asp, r);
+  }
+  return out;
+}
 function growShape(box, seed, o) {
   const Ls = S.layers, cm = MW / PW;                      // miles per paint cell
   const x0 = Math.max(0, Math.floor(box.x0 / cm)), x1 = Math.min(PW - 1, Math.ceil(box.x1 / cm) - 1);
@@ -3181,6 +3234,8 @@ function growShape(box, seed, o) {
     anchor = sides[side];
   }
   const n = bw * bh, v = new Float32Array(n), freq = o.kind === 'islands' ? 4.2 : 2.3, a0 = R() * 6.283;
+  const isles = o.kind === 'many' ? manyIsles(bw, bh, o, R) : null;
+  const near = isles ? new Float32Array(n) : null;
   for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
     const gx = x0 + x, gy = y0 + y, u = (x + 0.5) / bw * 2 - 1, w = (y + 0.5) / bh * 2 - 1;
     const X = (gx + 0.5) * cm / Smi, Y = (gy + 0.5) * cm / Smi;
@@ -3194,6 +3249,20 @@ function growShape(box, seed, o) {
       let rg = 0, amp = 1, fq = 4.5, nm = 0;
       for (let o2 = 0; o2 < 5; o2++) { const q = 1 - Math.abs(2 * fbm(uu * fq, ww * fq * 3.4, s1 + 30 + o2, 1)); rg += amp * q * q; nm += amp; amp *= 0.52; fq *= 2.05; }
       b = 0.85 * rg / nm + 0.45 * fbm(X * 2.6, Y * 2.6, s1 + 40, 4) + 0.04 * rough * fbm(X * 24, Y * 24, s1 + 41, 2);
+    }
+    if (isles) {
+      // separate islands: each one a warped, ragged ellipse; the sea between them stays open
+      const ix = x + 0.5 + wx * 0.9 * Smi / cm * 0.25, iy = y + 0.5 + wy * 0.9 * Smi / cm * 0.25;
+      let best = -9;
+      for (const s of isles) {
+        const dx = ix - s.x, dy = iy - s.y, p = dx * s.c + dy * s.s, q = -dx * s.s + dy * s.c;
+        const de = Math.hypot(p / s.ra, q / s.rb); if (de > 2.2) continue;
+        const sf = 1 / Math.sqrt(s.ra * cm / Smi);
+        const nz = 0.42 * fbm(X * 3.2 * sf + s.k, Y * 3.2 * sf, s1 + 50, 6) + (0.08 + 0.08 * rough) * fbm(X * 9 * sf, Y * 9 * sf, s1 + 51, 3) + 0.05 * rough * fbm(X * 26, Y * 26, s1 + 52, 2);
+        best = Math.max(best, 1 - de + nz);
+      }
+      near[y * bw + x] = best;
+      v[y * bw + x] = best; continue;
     }
     // fill the box, fading to sea at its edges
     const d = Math.pow(Math.pow(Math.abs(u), 3) + Math.pow(Math.abs(w), 3), 1 / 3);
@@ -3209,7 +3278,7 @@ function growShape(box, seed, o) {
   const vals = []; for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) if (!old[(y0 + y) * PW + x0 + x]) vals.push(v[y * bw + x]);
   if (!vals.length) return;
   vals.sort((p, q2) => p - q2);
-  const thr = vals[Math.floor((1 - o.fill) * (vals.length - 1))];
+  const thr = isles ? 0 : vals[Math.floor((1 - o.fill) * (vals.length - 1))];
   const nl = new Float32Array(n);
   for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
     const u = (x + 0.5) / bw * 2 - 1, w = (y + 0.5) / bh * 2 - 1, d = Math.max(Math.abs(u), Math.abs(w));
@@ -3218,7 +3287,7 @@ function growShape(box, seed, o) {
   }
   // drop specks; keep pieces that are sizeable or touch existing land
   const mask = new Uint8Array(n); for (let i = 0; i < n; i++) mask[i] = nl[i] >= 0.5 ? 1 : 0;
-  const lab = new Int32Array(n).fill(-1), minCells = Math.max(6, Math.round(n * (o.kind === 'islands' || o.kind === 'ridges' ? 0.002 : 0.004)));
+  const lab = new Int32Array(n).fill(-1), minCells = Math.max(6, Math.round(n * (o.kind === 'islands' || o.kind === 'ridges' || o.kind === 'many' ? 0.0012 : 0.004)));
   for (let s0 = 0; s0 < n; s0++) {
     if (!mask[s0] || lab[s0] >= 0) continue;
     const qq = [s0]; lab[s0] = s0; let touches = false;
@@ -3252,7 +3321,8 @@ function growShape(box, seed, o) {
       const X = (x0 + x) * cm / Smi, Y = (y0 + y) * cm / Smi;
       const sp = Math.exp(-((dmin / 0.16) ** 2)) * clamp(0.6 + 0.8 * fbm(X * 5, Y * 5, s1 + 21, 3), 0, 1.2);
       const rg = Math.max(0, 1 - Math.abs(fbm(X * 3.2, Y * 3.2, s1 + 23, 4)) * 2.2 - 0.35) * 0.6;
-      const m = Math.min(1, (sp + rg) * o.mtn * 1.2) * clamp(dCoast[k] / inl, 0, 1);
+      const m = isles ? Math.min(1, (clamp(near[k], 0, 1) * 1.1 + rg * 0.6) * o.mtn) * clamp(dCoast[k] / Math.max(2, inl * 0.4), 0, 1)
+        : Math.min(1, (sp + rg) * o.mtn * 1.2) * clamp(dCoast[k] / inl, 0, 1);
       Ls.mtn[i] = Math.max(Ls.mtn[i], m); Ls.calm[i] *= 1 - Math.min(1, m);
     }
   }

@@ -3171,20 +3171,35 @@ function manyIsles(bw, bh, o, R) {
   const wts = []; for (let k = 0; k < N; k++) wts.push(0.15 + Math.pow(R(), 2.2) * 1.9);
   if (lay !== 'scatter') wts.sort(() => R() - 0.5);
   const sumW = wts.reduce((p, q) => p + q, 0);
-  const sc = Math.sqrt(o.fill * 0.75 * bw * bh / (Math.PI * sumW));
+  const sc = Math.sqrt(o.fill * 0.5 * bw * bh / (Math.PI * sumW));
   const horiz = bw >= bh, L = horiz ? bw : bh, Sh = horiz ? bh : bw;
   const out = [], bend = (R() - 0.5) * 1.4;
-  const put = (x, y, ang, asp, r) => { const ra = r * Math.sqrt(asp), rb = r / Math.sqrt(asp); out.push({ x, y, ra, rb, c: Math.cos(ang), s: Math.sin(ang), k: R() * 50 }); };
+  // each island: a main body plus arms and lobes off a bent spine, so it gets bays and peninsulas
+  const make = (ang, asp, r) => {
+    const ra = r * Math.sqrt(asp), rb = r / Math.sqrt(asp), lobes = [{ x: 0, y: 0, ra: ra * 0.78, rb: rb * 0.85, a: 0 }];
+    const chain = lay === 'chain', nl = 1 + Math.floor(R() * (r > sc * 0.9 ? 5 : r > sc * 0.5 ? 3.5 : 2));
+    for (let k = 0; k < nl; k++) {
+      // arms mostly continue the long axis (bent), some branch off sideways
+      const side = !chain && R() < 0.45, end = R() < 0.5 ? -1 : 1;
+      const th = side ? (R() < 0.5 ? 1 : -1) * (Math.PI / 2 + (R() - 0.5) * 1.2) : (end < 0 ? Math.PI : 0) + (R() - 0.5) * 0.9;
+      const dist = (side ? rb : ra) * (0.55 + R() * 0.55), lr = r * (0.28 + R() * 0.38), la = 1.3 + R() * 1.8;
+      lobes.push({ x: Math.cos(th) * dist, y: Math.sin(th) * dist, ra: lr * Math.sqrt(la), rb: lr / Math.sqrt(la), a: th + (R() - 0.5) * 0.8 });
+    }
+    let ext = 0; for (const L of lobes) { L.c = Math.cos(L.a); L.s = Math.sin(L.a); ext = Math.max(ext, Math.hypot(L.x, L.y) + Math.max(L.ra, L.rb)); }
+    return { x: 0, y: 0, ra, rb, ext, lobes, c: Math.cos(ang), s: Math.sin(ang), k: R() * 50 };
+  };
+  const put = (x, y, ang, asp, r) => { const s = make(ang, asp, r); s.x = x; s.y = y; out.push(s); return s; };
   if (lay === 'chain') {
     // an island arc: long islands end to end along a gently bending line, narrow straits between
-    const tot = wts.reduce((p, w) => p + 2 * Math.sqrt(w) * sc * 1.7, 0), sq = Math.min(1, 0.86 * L / tot);
-    let t = (L - tot * sq) / 2;
-    for (const w of wts) {
-      const r = Math.sqrt(w) * sc, asp = 1.7 + R() * 1.3, len = r * Math.sqrt(asp) * sq, sh = Math.min(1, sq * 1.15);
-      t += len + r * 0.12; const tt = t / L * 2 - 1;
-      const off = Sh / 2 + bend * (tt * tt - 0.4) * Sh * 0.32 + (R() - 0.5) * Sh * 0.1, slope = 2 * bend * tt * Sh * 0.32 / (L / 2);
-      const ang = Math.atan(slope) + (R() - 0.5) * 0.35 + (horiz ? 0 : Math.PI / 2);
-      put(horiz ? t : off, horiz ? off : t, ang, asp, r * sh); t += len + r * 0.12;
+    const tot = wts.reduce((p, w) => p + 2 * Math.sqrt(w) * sc * 2.1, 0), sq = Math.min(1, 0.8 * L / tot);
+    const shapes = wts.map((w) => { const r = Math.sqrt(w) * sc * sq; return make(horiz ? 0 : Math.PI / 2, 1.7 + R() * 1.3, r); });
+    const span = shapes.reduce((p, s) => p + 2 * s.ext * 0.8, 0) + shapes.length * 2;
+    let t = Math.max(2, (L - span) / 2);
+    for (const s of shapes) {
+      t += s.ext * 0.8 + 1; const tt = t / L * 2 - 1;
+      const off = Sh / 2 + bend * (tt * tt - 0.4) * Sh * 0.32 + (R() - 0.5) * Sh * 0.08, slope = 2 * bend * tt * Sh * 0.32 / (L / 2);
+      const ang = Math.atan(slope) + (R() - 0.5) * 0.3 + (horiz ? 0 : Math.PI / 2);
+      s.c = Math.cos(ang); s.s = Math.sin(ang); s.x = horiz ? t : off; s.y = horiz ? off : t; out.push(s); t += s.ext * 0.8 + 1;
     }
     return out;
   }
@@ -3196,22 +3211,23 @@ function manyIsles(bw, bh, o, R) {
       const rr = 0.7 + (R() - 0.5) * 0.14, x = bw / 2 + Math.cos(th) * bw * 0.5 * rr, y = bh / 2 + Math.sin(th) * bh * 0.5 * rr;
       const share = Math.sqrt(w) / tot * Math.PI * (bw + bh) / 2 * 0.7, asp = 1.4 + R() * 1.2;
       const r = Math.min(Math.sqrt(w) * sc, 0.2 * Math.min(bw, bh) * Math.sqrt(asp), 0.4 * share / Math.sqrt(asp)), tang = Math.atan2(Math.cos(th) * bh, -Math.sin(th) * bw);
-      put(x, y, tang + (R() - 0.5) * 0.35, asp, r);
+      const s = make(tang + (R() - 0.5) * 0.35, asp, r), k = Math.min(1, 0.5 * share / s.ext);
+      s.ra *= k; s.rb *= k; s.ext *= k; for (const L of s.lobes) { L.x *= k; L.y *= k; L.ra *= k; L.rb *= k; } s.x = x; s.y = y; out.push(s);
     }
     return out;
   }
   // scatter: biggest first, each placed where it leaves water around the others
   const order = wts.map((w, i) => i).sort((i, j) => wts[j] - wts[i]);
   for (const i of order) {
-    const r = Math.sqrt(wts[i]) * sc, asp = 1 + R() * 1.4, ang = R() * 6.283, mr = r * Math.sqrt(asp);
+    const r = Math.sqrt(wts[i]) * sc, sh = make(R() * 6.283, 1 + R() * 1.4, r), mr = sh.ext;
     let bx = 0, by = 0, bs = -1e9;
     for (let tr = 0; tr < 40; tr++) {
       const x = mr * 1.05 + R() * Math.max(1, bw - mr * 2.1), y = mr * 1.05 + R() * Math.max(1, bh - mr * 2.1);
-      let gap = 1e9; for (const s of out) gap = Math.min(gap, Math.hypot(x - s.x, y - s.y) - (Math.max(s.ra, s.rb) + mr) * 1.08);
+      let gap = 1e9; for (const s of out) gap = Math.min(gap, Math.hypot(x - s.x, y - s.y) - (s.ext + mr) * 0.95);
       if (gap > bs) { bs = gap; bx = x; by = y; }
-      if (gap > r * 0.6 && tr > 6) break;
+      if (gap > r * 0.5 && tr > 6) break;
     }
-    put(bx, by, ang, asp, r);
+    sh.x = bx; sh.y = by; out.push(sh);
   }
   return out;
 }
@@ -3252,13 +3268,17 @@ function growShape(box, seed, o) {
     }
     if (isles) {
       // separate islands: each one a warped, ragged ellipse; the sea between them stays open
-      const ix = x + 0.5 + wx * 0.9 * Smi / cm * 0.25, iy = y + 0.5 + wy * 0.9 * Smi / cm * 0.25;
       let best = -9;
       for (const s of isles) {
-        const dx = ix - s.x, dy = iy - s.y, p = dx * s.c + dy * s.s, q = -dx * s.s + dy * s.c;
-        const de = Math.hypot(p / s.ra, q / s.rb); if (de > 2.2) continue;
-        const sf = 1 / Math.sqrt(s.ra * cm / Smi);
-        const nz = 0.42 * fbm(X * 3.2 * sf + s.k, Y * 3.2 * sf, s1 + 50, 6) + (0.08 + 0.08 * rough) * fbm(X * 9 * sf, Y * 9 * sf, s1 + 51, 3) + 0.05 * rough * fbm(X * 26, Y * 26, s1 + 52, 2);
+        const ox = x + 0.5 - s.x, oy = y + 0.5 - s.y; if (Math.hypot(ox, oy) > s.ext * 1.6) continue;
+        // warp scaled to the island, so every island gets its own bays and capes
+        const f = Smi / cm / s.ext, Xs = X * f + s.k, Ys = Y * f;
+        const wxx = s.ext * 0.32 * fbm(Xs * 1.3, Ys * 1.3, s1 + 60, 3), wyy = s.ext * 0.32 * fbm(Xs * 1.3 + 7.1, Ys * 1.3, s1 + 61, 3);
+        const dx = ox + wxx, dy = oy + wyy, p = dx * s.c + dy * s.s, q = -dx * s.s + dy * s.c;
+        let de = 9;
+        for (const L of s.lobes) { const lx = p - L.x, ly = q - L.y, lp = lx * L.c + ly * L.s, lq = -lx * L.s + ly * L.c; de = Math.min(de, Math.hypot(lp / L.ra, lq / L.rb)); }
+        if (de > 2.4) continue;
+        const nz = 0.3 * fbm(Xs * 2.4, Ys * 2.4, s1 + 50, 5) + (0.1 + 0.1 * rough) * fbm(Xs * 6, Ys * 6, s1 + 51, 3) + 0.05 * rough * fbm(X * 26, Y * 26, s1 + 52, 2);
         best = Math.max(best, 1 - de + nz);
       }
       near[y * bw + x] = best;
